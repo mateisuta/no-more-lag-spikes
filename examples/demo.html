@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>No More Lag Spikes demo</title>
+<style>
+:root{--bg:#0b0d12;--ink:#e8eef4;--mute:#9aa3b2;--line:rgba(255,255,255,.12);--accent:#8fdca4;--red:#ff5468}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:980px;margin:0 auto;padding:32px 20px 80px}
+h1{margin:0 0 4px;font-size:28px;font-weight:650}
+p.lead{margin:0 0 22px;color:var(--mute);max-width:640px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+button{all:unset;cursor:pointer;display:block;padding:12px 14px;border:1px solid var(--line);border-radius:10px}
+button:hover,button:focus-visible{border-color:var(--accent)}
+button b{display:block;font-weight:600}button span{color:var(--mute);font-size:13px}
+#out{margin:16px 0 0;color:var(--accent);font:13px ui-monospace,Menlo,monospace;min-height:1.5em}
+h2{margin:28px 0 8px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--mute);font-weight:500}
+.src{padding:10px 0;border-bottom:1px solid var(--line)}
+.src .l{display:flex;gap:10px;align-items:baseline}.src .l b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.src .k{color:var(--mute);font-size:12px}.src .ms{margin-left:auto;white-space:nowrap;color:var(--red);font:600 13px ui-monospace,Menlo,monospace}
+.src .fix{color:var(--mute);font-size:13px}
+.empty{color:var(--mute)}
+canvas#cv{width:100%;height:120px;display:block;margin-top:18px;border:1px solid var(--line);border-radius:10px}
+#boxes{display:flex;flex-wrap:wrap;gap:2px;margin-top:18px}#boxes div{height:6px;width:40px;background:rgba(143,220,164,.25)}
+#veil{position:fixed;inset:0;display:none;pointer-events:none;background:radial-gradient(circle at 30% 30%,rgba(143,220,164,.25),rgba(255,84,104,.18))}
+#list{columns:4;font-size:11px;color:var(--mute)}
+</style>
+</head>
+<body>
+<main>
+  <h1>No More Lag Spikes</h1>
+  <p class="lead">The number in the top right counts the frames of the last second. Press a button to cause a lag spike: the number turns red, the moment is logged with the scripts, Python functions, animations and programs that were running, and the list below says what to fix. Press the number for the panel.</p>
+  <div class="grid">
+    <button id="b-script"><b>Long script</b><span>400 ms of arithmetic</span></button>
+    <button id="b-layout"><b>Layout thrash</b><span>write a style, read a size, repeat</span></button>
+    <button id="b-json"><b>Big JSON parse</b><span>parse a 4 MB JSON on the main thread</span></button>
+    <button id="b-canvas"><b>Canvas loop</b><span>60,000 rectangles a frame for 3 s</span></button>
+    <button id="b-dom"><b>Too many elements</b><span>add 12,000 rows</span></button>
+    <button id="b-anim"><b>Large animation</b><span>full-screen blur and shadow</span></button>
+    <button id="b-open"><b>Open a view</b><span>markOpen / markShown / markReady</span></button>
+    <button id="b-python"><b>Slow Python call</b><span>the server spends 400 ms in slow_report() while the page waits</span></button>
+    <button id="b-lanim"><b>Layout animation</b><span>animate a width for 4 s (worst with the 12,000 rows)</span></button>
+    <button id="b-clear"><b>Remove the rows</b><span>back to a small page</span></button>
+  </div>
+  <div id="out"></div>
+  <h2 id="sh">What took it down</h2>
+  <div id="srcs"><div class="empty">No stutter yet.</div></div>
+  <canvas id="cv" width="1880" height="240"></canvas>
+  <div id="boxes"></div>
+  <ul id="list"></ul>
+</main>
+<div id="veil"></div>
+<script src="../src/no-more-lag-spikes.js"></script>
+<script src="../src/analyze.js"></script>
+<script src="stutters.js"></script>
+<script>
+'use strict';
+const boxes = document.getElementById('boxes');
+for (let i = 0; i < 600; i++) boxes.appendChild(document.createElement('div'));
+document.getElementById('b-script').addEventListener('click', heavyComputation);
+document.getElementById('b-layout').addEventListener('click', thrashLayout);
+document.getElementById('b-json').addEventListener('click', parseBigJson);
+document.getElementById('b-canvas').addEventListener('click', startParticles);
+document.getElementById('b-dom').addEventListener('click', addManyNodes);
+document.getElementById('b-anim').addEventListener('click', animateLargeArea);
+document.getElementById('b-open').addEventListener('click', openReportsView);
+document.getElementById('b-clear').addEventListener('click', clearNodes);
+document.getElementById('b-python').addEventListener('click', askServer);
+document.getElementById('b-lanim').addEventListener('click', animateLayout);
+
+const mk = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+function list() {
+  const box = document.getElementById('srcs'), ss = NoMoreLagSpikesAnalyze.sources(NoMoreLagSpikes.drops, 8);
+  box.replaceChildren();
+  document.getElementById('sh').textContent = 'What took it down' + (NoMoreLagSpikes.drops.length ? ' · ' + NoMoreLagSpikes.drops.length + ' drops' : '');
+  if (!ss.length) { box.append(mk('div', 'empty', 'No stutter yet.')); return; }
+  for (const s of ss) {
+    const r = mk('div', 'src'), l = mk('div', 'l');
+    l.append(mk('b', null, s.what), mk('span', 'k', s.kind), mk('span', 'ms', s.ms + ' ms · ' + s.drops + '×'));
+    r.append(l, mk('div', 'fix', s.fix));
+    box.append(r);
+  }
+}
+// Served by `python3 python/nomorelagspikes.py --serve 8765` (open demo.html?server): reports go to /fps, the server adds
+// the Python functions and the busiest processes of each spike, and the panel shows the machine (/system).
+const served = location.protocol.startsWith('http') && new URLSearchParams(location.search).has('server');
+window.__reports = [];
+NoMoreLagSpikes.start({
+  target: 57,
+  position: 'top-right',
+  appName: () => document.title.replace('No More Lag Spikes ', ''),
+  report: served ? '/fps' : (batch) => { window.__reports.push(batch); },
+  reportEvery: served ? 30000 : 5000,
+  system: served ? () => fetch('/system').then((r) => r.json()) : null,
+  onDrop: list,
+  onUpdate: list,           // the server's answer added Python functions and processes to a drop
+});
+</script>
+</body>
+</html>

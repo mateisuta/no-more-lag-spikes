@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>No More Lag Spikes: history</title>
+<!-- The history of a page's frame rate: each drop flagged on a time line, then the sources ranked by the time they lost,
+     each with what to fix. Reads a JSON file {drops, minutes} (?src=<url>, default sample-history.json; or one dropped in
+     with the file picker), or a server's GET /fps?hours=24 (?src=/fps). Text goes in through textContent only. -->
+<style>
+:root{--bg:#06090d;--ink:#e8eef4;--mute:rgba(214,224,238,.56);--line:rgba(255,255,255,.09);--cy:#2ee6f0;--green:#3ed598;--red:#ff5a5f;--amber:#f5b84b}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,"Segoe UI",Inter,Roboto,sans-serif}
+main{max-width:1100px;margin:0 auto;padding:34px 20px 60px}
+.top{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+h1{margin:0;font-weight:600;font-size:30px}
+.big{font:700 18px ui-monospace,Menlo,monospace;color:var(--mute)}
+.pick{margin-left:auto;font-size:13px;color:var(--mute)}
+.pick input{font:inherit;color:var(--mute);max-width:220px}
+.note{color:var(--amber);font-size:14px;min-height:1em}
+.sum{display:flex;gap:26px;flex-wrap:wrap;margin:14px 0 0}
+.sum div{font-size:13px;color:var(--mute)}.sum b{display:block;font:700 20px ui-monospace,Menlo,monospace;color:var(--ink)}
+svg{width:100%;height:200px;display:block;margin-top:14px}
+h2{margin:30px 0 8px;font-size:12px;letter-spacing:.16em;text-transform:uppercase;color:var(--mute);font-weight:500}
+.kinds{display:flex;gap:8px;flex-wrap:wrap}
+.kinds span{border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:13px}
+.src{padding:12px 2px;border-bottom:1px solid var(--line);cursor:pointer}
+.src .l{display:flex;gap:14px;align-items:baseline;min-width:0}
+.src b{font-size:16px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.src .ms{margin-left:auto;white-space:nowrap;font:600 14px ui-monospace,Menlo,monospace;color:var(--red)}
+.src .fix{color:var(--mute);font-size:14px;margin-top:3px}
+.src .app{color:var(--mute);font-size:13px;white-space:nowrap}
+.drops{display:none;margin:8px 0 2px 14px;font-size:13px;color:var(--mute)}
+.src.open .drops{display:block}
+.drops div{padding:3px 0}.drops .more{padding:1px 0 0 14px;color:rgba(214,224,238,.45)}
+.empty{color:var(--mute);padding:20px 0}
+@media (max-width:600px){.src .l{flex-wrap:wrap}.pick{margin-left:0}}
+</style>
+</head>
+<body>
+<main>
+  <div class="top"><h1>Frame rate</h1><span class="big" id="avg"></span>
+    <label class="pick">Open a history file <input type="file" id="file" accept=".json,application/json"></label></div>
+  <p class="note" id="note"></p>
+  <div class="sum" id="sum"></div>
+  <svg id="ch" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-label="Frames a second over time, each drop marked in red"></svg>
+  <h2>By kind</h2>
+  <div class="kinds" id="kinds"></div>
+  <h2 id="sh">What took it down</h2>
+  <div id="srcs"></div>
+</main>
+<script src="../src/analyze.js"></script>
+<script>
+'use strict';
+const A = window.NoMoreLagSpikesAnalyze;
+const $ = (id) => document.getElementById(id);
+const mk = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
+const NS = 'http://www.w3.org/2000/svg';
+const sv = (t, a) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); return e; };
+const sec = (ms) => ms >= 60000 ? (ms / 60000).toFixed(1) + ' min' : ms >= 1000 ? (ms / 1000).toFixed(1) + ' s' : ms + ' ms';
+const when = (t) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+const topOf = (d) => A.topCause(d).what;
+const viewOf = (d) => String((d.view != null && d.view !== '' ? d.view : d.app) || '') || 'the page';
+
+function chart(h) {
+  const svg = $('ch'); svg.replaceChildren();
+  const ts = (h.drops || []).map((d) => d.t).concat((h.minutes || []).map((m) => m.t)).filter(Boolean);
+  if (!ts.length) return;
+  let t0 = Math.min(...ts), t1 = Math.max(...ts); if (t1 - t0 < 60000) { t0 -= 30000; t1 += 30000; }
+  const X = (t) => (t - t0) / (t1 - t0) * 990 + 5, Y = (f) => 190 - Math.min(f, 60) / 60 * 180;
+  for (const f of [60, 30]) { svg.append(sv('line', { x1: 0, x2: 1000, y1: Y(f), y2: Y(f), stroke: 'rgba(255,255,255,.1)', 'stroke-width': 1 })); const tx = sv('text', { x: 4, y: Y(f) + 13, fill: 'rgba(214,224,238,.5)', 'font-size': 11 }); tx.textContent = f + ' fps'; svg.append(tx); }
+  const ms = h.minutes || [];
+  if (ms.length > 1) svg.append(sv('polyline', { points: ms.map((m) => X(m.t).toFixed(1) + ',' + Y(m.avg).toFixed(1)).join(' '), fill: 'none', stroke: '#3ed598', 'stroke-width': 1.6, 'vector-effect': 'non-scaling-stroke' }));
+  for (const d of h.drops || []) {
+    const bg = A.background(d);
+    const c = sv('line', { x1: X(d.t), x2: X(d.t), y1: 190, y2: Y(d.fps || 0), stroke: bg ? 'rgba(214,224,238,.25)' : d.opening ? '#f5b84b' : '#ff5a5f', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' });
+    const tt = sv('title', {}); tt.textContent = when(d.t) + ' · ' + (d.fps || 0) + ' fps · ' + topOf(d) + (d.opening ? ' (opening)' : ''); c.append(tt); svg.append(c);
+  }
+}
+function summary(h) {
+  const s = A.summary(h.drops, h.minutes), box = $('sum'); box.replaceChildren();
+  const add = (v, l) => { const d = mk('div'); d.append(mk('b', null, v), l); box.append(d); };
+  add(String(s.drops), 'stutters'); add(sec(s.lost_ms), 'lost'); add(sec(s.worst_ms), 'worst frame');
+  if (s.opening) add(String(s.opening), 'while opening');
+  if (s.background) add(String(s.background), 'background, set apart');
+  $('avg').textContent = s.avg_fps == null ? '' : s.avg_fps + ' fps average';
+  const kb = $('kinds'); kb.replaceChildren();
+  for (const k of A.kinds(h.drops)) { const e = mk('span', null, k.kind + ' · ' + sec(k.ms)); e.title = k.fix; kb.append(e); }
+}
+function list(h) {
+  const box = $('srcs'); box.replaceChildren();
+  const ss = A.sources(h.drops || []);
+  $('sh').textContent = 'What took it down' + (ss.length ? ' · ' + (h.drops || []).length + ' drops' : '');
+  if (!ss.length) { box.append(mk('div', 'empty', 'No drops in this history.')); return; }
+  for (const s of ss) {
+    const row = mk('div', 'src'), l = mk('div', 'l');
+    l.append(mk('b', null, s.what), mk('span', 'app', s.kind + ' · ' + s.view + (s.opening ? ' · ' + s.opening + ' while opening' : '')),
+      mk('span', 'ms', sec(s.ms) + ' · ' + s.drops + '×' + (s.share ? ' · ' + s.share + '%' : '')));
+    row.append(l, mk('div', 'fix', s.fix));
+    const dl = mk('div', 'drops');
+    for (const d of (h.drops || []).filter((d) => viewOf(d) === s.view && topOf(d) === s.what).slice(-8).reverse()) {
+      const bits = [when(d.t), (d.fps || 0) + ' fps', 'worst frame ' + sec(d.worst || 0)];
+      if (d.page) bits.push(d.page); if (d.dom) bits.push(d.dom + ' elements'); if (d.webgl) bits.push(d.webgl + ' WebGL');
+      if (d.animations) bits.push(d.animations + ' animations'); if (d.heap_mb) bits.push(d.heap_mb + ' MB'); if (d.resizing) bits.push('resizing');
+      const also = (d.causes || []).filter((c) => c.what !== s.what);
+      if (also.length) bits.push('also ' + also.map((c) => c.what + ' ' + c.ms + ' ms').join(', '));
+      const line = mk('div', null, bits.join(' · '));
+      // What else ran in that second: the Python functions, the busiest programs, the animations.
+      const py = (d.python || []).filter((p) => p && p.what && !p.steady);
+      if (py.length) line.append(mk('div', 'more', 'Python: ' + py.slice(0, 3).map((p) => p.what + ' ' + p.ms + ' ms' + (p.thread ? ' in ' + p.thread : '') + (p.hint ? ' (' + p.hint + ')' : '')).join(', ')));
+      if (d.processes && d.processes.length) line.append(mk('div', 'more', 'Busiest programs: ' + d.processes.slice(0, 5).map((p) => p.name + (p.self ? ' (the server)' : '') + ' ' + Math.round(p.cpu || 0) + '% CPU').join(', ')));
+      if (d.anims && d.anims.length) line.append(mk('div', 'more', 'Animating: ' + d.anims.map((a) => a.el + ' ' + (a.props || []).join(', ') + ' (' + (a.cost || (a.layout ? 'layout' : 'paint')) + ')').join('; ')));
+      dl.append(line);
+    }
+    row.append(dl); row.onclick = () => row.classList.toggle('open');
+    box.append(row);
+  }
+}
+function show(h, label) {
+  $('note').textContent = label || '';
+  summary(h); chart(h); list(h);
+}
+async function load(src) {
+  try {
+    const r = await fetch(src, { cache: 'no-store' }); if (!r.ok) throw new Error(r.status);
+    const h = await r.json();
+    show(h, h.note || '');
+  } catch (e) {
+    show({ drops: [], minutes: [] }, 'Could not read ' + src + (location.protocol === 'file:' ? ' (browsers block reading files from file:// pages; serve the folder, or open the file with the picker)' : '') + '.');
+  }
+}
+$('file').onchange = async () => {
+  const f = $('file').files[0]; if (!f) return;
+  try { show(JSON.parse(await f.text()), f.name); } catch { $('note').textContent = f.name + ' is not a history file.'; }
+};
+load(new URLSearchParams(location.search).get('src') || 'sample-history.json');
+</script>
+</body>
+</html>

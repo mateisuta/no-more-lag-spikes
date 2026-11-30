@@ -1,0 +1,16 @@
+{
+  "name": "no-more-lag-spikes",
+  "version": "0.3.0",
+  "private": true,
+  "description": "An add-on for your app that comes with an FPS counter: every freeze or lag spike is logged, and the scripts, Python functions, animations and programs running at that moment are checked to find the cause and suggest the fix",
+  "main": "src/no-more-lag-spikes.js",
+  "module": "src/no-more-lag-spikes.mjs",
+  "files": ["src/", "python/"],
+  "license": "MIT",
+  "author": "The No More Lag Spikes authors",
+  "scripts": {
+    "test": "node --test test/analyze.test.js && python3 -m unittest discover -s test -p 'test_nmls*.py' && python3 test/test_browser.py",
+    "test:unit": "node --test test/analyze.test.js && python3 -m unittest discover -s test -p 'test_nmls*.py'",
+    "demo": "python3 python/nomorelagspikes.py --serve 8765"
+  }
+}
